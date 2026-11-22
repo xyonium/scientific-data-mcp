@@ -16,4 +16,5 @@
 实现层约束：
 - 本项目**不提供** `pubmed_search`、全文下载、RAG 入库。
 - 不实现 K-Dense 清单里的经济/金融组（归 finance-mcp）和专利监管组（归 paper-search）。
+- finance-mcp 已接 SEC EDGAR（`get_sec_filing`）、World Bank 透传、US Treasury；paper-search 已有 PatSnap/智慧芽 `search_patents`/`read_patent`（需 `zhihuiya_apikey`），无 USPTO 直连。
 - 参考源池：`K-Dense-AI/scientific-agent-skills` 的 80 库清单（见 `docs/计划.md`），M6 再评估扩展。
