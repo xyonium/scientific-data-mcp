@@ -1,19 +1,17 @@
 #!/bin/sh
 # Cached, self-updating startup for the scientific-data-mcp MCP.
 #
-# No SCIENTIFIC_DATA_MCP_VERSION: follow the latest PyPI release. The
-# entrypoint checks PyPI at startup and every SCIENTIFIC_DATA_MCP_UPDATE_INTERVAL
-# seconds (default 300; 0 disables periodic checks), installs new versions
-# from a per-version wheelhouse, and removes old wheelhouses.
+# No SCIENTIFIC_DATA_MCP_VERSION: resolve the latest PyPI release once at
+# startup, install it if needed, and remove old wheelhouses.
+# Set SCIENTIFIC_DATA_MCP_VERSION=0.20.1 to pin instead.
 #
-# Set SCIENTIFIC_DATA_MCP_VERSION=0.20.1 to pin instead (no auto-update).
+# There is intentionally no periodic update loop: a restart is the deploy.
 set -eu
 
 BASE=${SCIENTIFIC_DATA_MCP_BASE:-/config/scientific-data-mcp}
 PIN=${SCIENTIFIC_DATA_MCP_VERSION:-}
 HOST=${SCIENTIFIC_DATA_MCP_HOST:-0.0.0.0}
 PORT=${SCIENTIFIC_DATA_MCP_PORT:-3003}
-INTERVAL=${SCIENTIFIC_DATA_MCP_UPDATE_INTERVAL:-60}
 PYTHON=${PYTHON:-python3}
 
 VENV="$BASE/venv"
@@ -84,94 +82,35 @@ install_version() {
   return 0
 }
 
-ensure_initial_version() {
-  current=$(current_version)
-  if [ -n "$PIN" ]; then
-    target=$PIN
+current=$(current_version)
+if [ -n "$PIN" ]; then
+  target=$PIN
+else
+  if target=$(latest_version); then
+    echo "latest PyPI version: $target"
   else
-    if target=$(latest_version); then
-      echo "latest PyPI version: $target"
-    else
-      target=$current
-      echo "warning: PyPI lookup failed; using installed version ${target:-<none>}" >&2
-    fi
+    target=$current
+    echo "warning: PyPI lookup failed; using installed version ${target:-<none>}" >&2
   fi
-  if [ -z "$target" ]; then
-    echo "no installed version and no version could be resolved" >&2
+fi
+if [ -z "$target" ]; then
+  echo "no installed version and no version could be resolved" >&2
+  exit 1
+fi
+
+if [ "$current" = "$target" ] && [ -x "$VENV/bin/scientific-data-mcp" ]; then
+  echo "scientific-data-mcp $target already installed"
+else
+  if download_version "$target" && install_version "$target"; then
+    :
+  elif [ -n "$current" ] && [ -x "$VENV/bin/scientific-data-mcp" ]; then
+    echo "warning: could not install $target; starting installed $current" >&2
+    target=$current
+  else
+    echo "could not install scientific-data-mcp $target" >&2
     exit 1
   fi
-  if [ "$current" = "$target" ] && [ -x "$VENV/bin/scientific-data-mcp" ]; then
-    echo "scientific-data-mcp $target already installed"
-    return 0
-  fi
-  if download_version "$target" && install_version "$target"; then
-    return 0
-  fi
-  if [ -n "$current" ] && [ -x "$VENV/bin/scientific-data-mcp" ]; then
-    echo "warning: could not install $target; starting installed $current" >&2
-    return 0
-  fi
-  echo "could not install scientific-data-mcp $target" >&2
-  exit 1
-}
+fi
 
-SERVER_PID=
-stop_server() {
-  if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
-    kill "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
-  fi
-  SERVER_PID=
-}
-trap 'stop_server; exit 0' TERM INT
-
-ensure_initial_version
-
-while :; do
-  echo "starting scientific-data-mcp $(current_version) on $HOST:$PORT"
-  "$VENV/bin/scientific-data-mcp" --http --host "$HOST" --port "$PORT" &
-  SERVER_PID=$!
-
-  while kill -0 "$SERVER_PID" 2>/dev/null; do
-    if [ "$INTERVAL" -le 0 ] || [ -n "$PIN" ]; then
-      wait "$SERVER_PID" 2>/dev/null || true
-      break
-    fi
-    sleep "$INTERVAL" &
-    SLEEP_PID=$!
-    wait "$SLEEP_PID" || true
-
-    current=$(current_version)
-    if ! latest=$(latest_version); then
-      continue
-    fi
-    if [ "$latest" = "$current" ]; then
-      continue
-    fi
-
-    echo "new version $latest (installed $current); downloading"
-    if ! download_version "$latest"; then
-      echo "warning: download of $latest failed; keeping $current" >&2
-      continue
-    fi
-
-    stop_server
-    if install_version "$latest"; then
-      echo "updated to $latest"
-      break
-    fi
-
-    echo "warning: install of $latest failed; restoring $current" >&2
-    if [ -n "$current" ] && download_version "$current" && install_version "$current"; then
-      echo "restored $current"
-    else
-      echo "could not restore $current" >&2
-      exit 1
-    fi
-    break
-  done
-
-  wait "$SERVER_PID" 2>/dev/null || true
-  SERVER_PID=
-  sleep 2
-done
+echo "starting scientific-data-mcp $target on $HOST:$PORT"
+exec "$VENV/bin/scientific-data-mcp" --http --host "$HOST" --port "$PORT"

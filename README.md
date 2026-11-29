@@ -143,10 +143,10 @@ docker run --rm -p 8000:8000 scientific-data-mcp:dev --http --host 0.0.0.0
 
 把脚本放到 `/mnt/docker/mcpserver/scientific-data-mcp/entrypoint.sh` 并 `chmod +x`。
 
-- 不设 `SCIENTIFIC_DATA_MCP_VERSION`：启动时查 PyPI 最新版，之后每 60 秒检查一次；发现新版本自动下载、安装、重启，并删除旧 wheelhouse。
+- 不设 `SCIENTIFIC_DATA_MCP_VERSION`：**每次启动/重启**查一次 PyPI 最新版；有新版本就下载、安装、删除旧 wheelhouse。运行中不检查。
 - 设 `SCIENTIFIC_DATA_MCP_VERSION=0.20.1`：固定版本，关闭自动更新。
 - PyPI 不可达时：继续用已安装版本启动；全新环境且没有已安装版本时才会失败。
-- 其他变量：`SCIENTIFIC_DATA_MCP_BASE`（默认 `/config/scientific-data-mcp`）、`SCIENTIFIC_DATA_MCP_UPDATE_INTERVAL`（默认 60 秒，0 关闭）、`SCIENTIFIC_DATA_MCP_HOST` / `SCIENTIFIC_DATA_MCP_PORT`（默认 `0.0.0.0:3003`）。
+- 其他变量：`SCIENTIFIC_DATA_MCP_BASE`（默认 `/config/scientific-data-mcp`）、`SCIENTIFIC_DATA_MCP_HOST` / `SCIENTIFIC_DATA_MCP_PORT`（默认 `0.0.0.0:3003`）。
 
 ## PyPI 发布
 
