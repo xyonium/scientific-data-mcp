@@ -148,6 +148,8 @@ docker run --rm -p 8000:8000 scientific-data-mcp:dev --http --host 0.0.0.0
 - `SCIENTIFIC_DATA_MCP_VERSION`（默认 `0.20.1`，升级时改这个）
 - `SCIENTIFIC_DATA_MCP_HOST` / `SCIENTIFIC_DATA_MCP_PORT`（默认 `0.0.0.0:3003`）
 
+脚本**不会自动升级**：它按 `SCIENTIFIC_DATA_MCP_VERSION` 精确安装并缓存。升级时改这个变量并重启；相同版本不会重新访问 PyPI。要强制重装，删掉 `$BASE/venv/.installed-<version>` 和 `$BASE/wheels/.complete-<version>`。
+
 ## PyPI 发布
 
 包名 **`scientific-data-mcp`**，已发布到 [PyPI](https://pypi.org/project/scientific-data-mcp/)。首次发布通过 trusted publishing 完成；之后 push `v*` tag 自动发布。
