@@ -126,6 +126,27 @@ docker build -t scientific-data-mcp:dev .
 docker run --rm -p 8000:8000 scientific-data-mcp:dev --http --host 0.0.0.0
 ```
 
+### 用 Python 镜像 + 持久化 venv
+
+如果不想每次启动都 `pip install`，用 [`docker/entrypoint-cached.sh`](./docker/entrypoint-cached.sh)：首次创建 venv、下载 wheel；后续启动直接复用。
+
+```yaml
+  scientific-data-mcp:
+    image: python:3.12-slim
+    volumes:
+      - /mnt/docker/mcpserver:/config
+    environment:
+      - SCIENTIFIC_DATA_MCP_VERSION=0.20.0
+      # 其他 key 按需
+    command: ["sh", "/config/scientific-data-mcp/entrypoint.sh"]
+```
+
+把脚本放到 `/mnt/docker/mcpserver/scientific-data-mcp/entrypoint.sh` 并 `chmod +x`。脚本环境变量：
+
+- `SCIENTIFIC_DATA_MCP_BASE`（默认 `/config/scientific-data-mcp`）
+- `SCIENTIFIC_DATA_MCP_VERSION`（默认 `0.20.0`，升级时改这个）
+- `SCIENTIFIC_DATA_MCP_HOST` / `SCIENTIFIC_DATA_MCP_PORT`（默认 `0.0.0.0:3003`）
+
 ## PyPI 发布
 
 包名 **`scientific-data-mcp`**，已发布到 [PyPI](https://pypi.org/project/scientific-data-mcp/)。首次发布通过 trusted publishing 完成；之后 push `v*` tag 自动发布。
