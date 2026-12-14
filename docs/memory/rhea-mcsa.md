@@ -4,7 +4,7 @@
 
 ## Rhea
 
-- 工具：`rhea_reactions(query, limit=10)`。
+- 工具：`enzyme(query, aspect="reactions", limit=10)`（v0.21.0 前称 `rhea_reactions`）。
 - `GET https://www.rhea-db.org/rhea?query={query}&format=json`；query 可为 EC、ChEBI id、化合物名、Rhea id。
 - 响应 `{count, results:[{id,equation,status,comment,balanced,transport}]}`；`count` 是总数，items 按 limit 截断。
 - 0 条是正常空结果；缺 results/count → drift。
@@ -12,7 +12,7 @@
 
 ## M-CSA
 
-- 工具：`mcsa_sites(enzyme="", uniprot="", mcsa_id="", limit=5)`；三个过滤条件必须恰好一个。
+- 工具：`enzyme(query, aspect="mechanism", limit=10)`（v0.21.0 前称 `mcsa_sites`）；`query` 按 EC → 纯数字 M-CSA id → 规范 UniProt accession 正则判别。
 - `GET https://www.ebi.ac.uk/thornton-srv/m-csa/api/entries/?format=json`：
   - EC：`entries.reactions.ecs.codes=1.1.1.1`
   - UniProt：`entries.proteins.sequences.uniprot_ids=P00334`

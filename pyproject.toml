@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "scientific-data-mcp"
 dynamic = ["version"]
-description = "Scientific entity data MCP: PubChem, ChEMBL, UniProt, RCSB PDB, PubMed, WHO, STRING, openFDA, ClinicalTrials.gov, plus key-gated Materials Project and BioGRID."
+description = "Scientific entity-data MCP server: 37 official sources (34 keyless) behind 27 tools — 29 with free keys — spanning chemistry, drugs, proteins, interactions, genes, diseases, pathways, clinical trials, literature, omics and materials."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

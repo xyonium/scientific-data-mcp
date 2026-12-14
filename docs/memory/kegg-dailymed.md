@@ -4,7 +4,7 @@
 
 ## KEGG
 
-- 工具：`compound_lookup(source="kegg", query, limit)`；名称或 `C\d{5}`。
+- 工具：`compound(identifier, source="kegg", limit=5)`（v0.21.0 前称 `compound_lookup`）；名称或 `C\d{5}`。
 - API：`https://rest.kegg.jp/find/compound/{name}` → `C01405\tAspirin; ...`；`/get/cpd:{id}` 返回 flat text。
 - 解析：`ENTRY`/`NAME`（`;` 分隔）/`FORMULA`/`EXACT_MASS`/`MOL_WEIGHT`/`PATHWAY`（`map04976  Bile secretion`）。
 - 名称查询最多取 `limit` 个 ID，再逐个 `get`；限速 0.5s。
@@ -13,7 +13,7 @@
 
 ## DailyMed
 
-- 工具：`dailymed(query, limit=5)`；`https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json?drug_name=...&pagesize=...`。
+- 工具：`drug(query, aspect="label", source="auto"|"dailymed", limit=3)`（v0.21.0 前为独立工具 `dailymed`）；`https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json?drug_name=...&pagesize=...`。
 - 返回 `{data, metadata.total_elements}`；归一化 setid/title/published_date/spl_version。
 - 只做标签元数据搜索，不抓全文；空 `data` → `count: 0`。
 - 免 key；0.5s。

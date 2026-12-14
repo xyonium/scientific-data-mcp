@@ -7,7 +7,7 @@
 | 工具 | source/endpoint | 说明 |
 |---|---|---|
 | `protein_interactions` | `source="string"`（默认）/ `"biogrid"` | 同一列表 envelope；STRING 免 key，BioGRID 需 `BIOGRID_ACCESS_KEY` |
-| `openfda` | `endpoint="drug/label" / "drug/event" / "drug/enforcement"` | 原始 upstream records，默认 3 条（label 单条可达 ~10 KB） |
+| `drug` | openFDA（`label`/`adverse_event`/`enforcement`）+ DailyMed fallback | v0.21.0 合并 `openfda` + `dailymed`；纯药名 `label` 空结果且 `skip=0` 时自动回退 DailyMed；默认 3 条（label 单条可达 ~10 KB） |
 | `clinical_trials` | ClinicalTrials.gov v2 | 归一化为 NCT/标题/状态/分期/干预/入组/赞助方，带 `next_cursor` |
 
 BioGRID key 不再改变工具数量：provider 缺席时 `protein_interactions` 仍注册（STRING 可用），`source="biogrid"` 返回明确错误。
@@ -20,7 +20,7 @@ BioGRID key 不再改变工具数量：provider 缺席时 `protein_interactions`
 
 ## openFDA
 
-- Base `https://api.fda.gov`；可选 key `OPENFDA_API_KEY` 以 query 参数 `api_key` 传递。
+- Base `https://api.fda.gov`；可选 key `OPENFDA_API_KEY` 以 query 参数 `api_key` 传递。`OpenFdaProvider.search` 手动拼接完整 URL（`quote(query, safe="+:")`），避免 httpx 将 `+OR+` 编码为 `%2B`。
 - **无匹配是 HTTP 404 + `error.code="NOT_FOUND"`**，必须当 `count: 0`，不能当 `not_found` 错误；用 `PoliteClient.get_response(..., allow_status=(404,))` 特判。
 - 有 key 240/min + 120,000/day；无 key 240/min + 1,000/day（per IP）。
 - 记录是原始 JSON，label 很大；工具 `limit` 上限 10、默认 3。

@@ -6,13 +6,13 @@
 
 - `BRENDA_EMAIL` + `BRENDA_PASSWORD`（本机 `.env`，不提交）。
 - 程序本地做 `sha256(password).hexdigest()`，SOAP 参数是 email + hash；不保存明文。
-- 没有这两个变量时 `brenda` provider/tool 不注册。
+- 没有这两个变量时 `brenda` provider / `enzyme_brenda` tool 不注册。
 - WSDL：`https://www.brenda-enzymes.org/soap/brenda_zeep.wsdl`；endpoint：`https://www.brenda-enzymes.org/soap/brenda_server.php`。
 - 用 `zeep`（同步）在 `asyncio.to_thread` 里跑；WSDL 只取一次；1 req/s；**不自动重试**。
 
 ## 工具
 
-`brenda(enzyme, kind="km", organism="", limit=20)`，`enzyme` 必须是完整 EC（`1.1.1.1`）。
+`enzyme_brenda(enzyme, kind="km", organism="", limit=20)`（v0.21.0 前称 `brenda`），`enzyme` 必须是完整 EC（`1.1.1.1`）。
 
 | kind | SOAP method |
 |---|---|

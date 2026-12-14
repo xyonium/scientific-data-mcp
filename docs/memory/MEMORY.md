@@ -14,21 +14,21 @@
 - [2026-11-18 K-Dense 归属审计](kdense-catalogue-tracking.md) — finance 只补 SEC EDGAR；paper 的 USPTO 暂不加
 - [WHO GHO 接入](who-gho.md) — 免 key OData；必须给指标代码，目录端点 504 不可用
 - [上游漂移信号](upstream-drift-signal.md) — suspect_drift/contact_admin 的分类与纪律
-- [工具面收敛 v0.4](tool-surface-v0.4.md) — 同类 I/O 合并，kind/by 切换；旧→新映射
+- [工具面收敛 v0.4](tool-surface-v0.4.md) — 同类 I/O 合并，kind/by/source/aspect 切换；旧→新映射（含 v0.21.0）
 - [BioGRID 接入](biogrid.md) — key-gated；dict 响应、满页才有 next_offset、401 是 auth
 - [K-Dense 80 库逐源矩阵](../research/kdense-coverage.md) — K-Dense 32 / M6 32（外源另计：Rhea/M-CSA/UniChem/SABIO） / finance 12 / paper 1 / 暂缓 1 / 付费 2
-- [STRING / openFDA / ClinicalTrials](string-openfda-clinicaltrials.md) — 三个免 key 源；openFDA 404 NOT_FOUND=空；BioGRID 并入 protein_interactions
+- [STRING / openFDA / ClinicalTrials](string-openfda-clinicaltrials.md) — 三个免 key 源；openFDA 404 NOT_FOUND=空（v0.21.0 与 DailyMed 合并为 drug）；BioGRID 并入 protein_interactions
 - [AlphaFold / Open Targets / Reactome](biology-sources.md) — 三个免 key 源；AlphaFold 并入 protein_record；Reactome 名称需剥 HTML
 - [NCBI Gene / ClinVar / InterPro / QuickGO](genomics-annotations.md) — Gene/ClinVar 复用 NCBI key；ClinVar 分类在 germline_classification
 - [HPO / GEO](hpo-geo.md) — HPO 表型术语；GEO 数据集；Ensembl/GTEx 仍不可达
-- [KEGG / DailyMed](kegg-dailymed.md) — KEGG 学术许可；DailyMed 标签元数据；ChEBI/ZINC 暂缓
+- [KEGG / DailyMed](kegg-dailymed.md) — KEGG 学术许可（v0.21.0 并入 compound）；DailyMed 标签元数据（v0.21.0 并入 drug）；ChEBI/ZINC 暂缓
 - [GDC / cBioPortal / GTEx](cancer-gtex.md) — 癌症研究目录 + GTEx 表达；MP 瞬时 403 非 key 失效
 - [Ensembl REST 暂停探测](ensembl-rest-access.md) — 疑似突发/403 重试导致节点被 WAF 封；不探测、不重试、不换 IP
 - [Ensembl 接入](ensembl.md) — 严格 1 请求/次、5s、无重试；并入 gene_record(kind=ensembl)
-- [ChEBI / BindingDB](chebi-bindingdb.md) — ChEBI 走 OLS4；BindingDB 响应 key 拼写特殊
+- [ChEBI / BindingDB](chebi-bindingdb.md) — ChEBI 走 OLS4（v0.21.0 并入 compound）；BindingDB 响应 key 拼写特殊
 - [GWAS Catalog / Monarch](gwas-monarch.md) — GWAS 旧 API 410，走 v2；Monarch 基因-疾病用 Causal 类别
 - [ClinPGx](clinpgx.md) — summaryAnnotation；COD/ZINC 访问受阻暂缓
 - [COD](cod.md) — 实验晶体结构；主站间歇超时，主站→英国→西班牙 fallback
-- [BRENDA](brenda.md) — 酶动力学；SOAP + 免费注册；key-gated
-- [Rhea / M-CSA](rhea-mcsa.md) — 酶反应/催化机制；SABIO-RK 新 API 暂未接
-- [UniChem / SABIO-RK](unichem-sabio.md) — 化合物 ID 映射 + 带条件动力学；SABIO 新 export API
+- [BRENDA](brenda.md) — 酶动力学；SOAP + 免费注册；key-gated（v0.21.0 工具名 enzyme_brenda）
+- [Rhea / M-CSA](rhea-mcsa.md) — 酶反应/催化机制（v0.21.0 与 SABIO-RK 合并为 enzyme）
+- [UniChem / SABIO-RK](unichem-sabio.md) — 化合物 ID 映射（compound_map）+ 带条件动力学（enzyme aspect=kinetics）；SABIO 新 export API

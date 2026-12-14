@@ -1,44 +1,43 @@
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 from scientific_data_mcp.server import build_server
 
 EXPECTED_TOOLS = {
-    "chem_compound",
-    "chem_similar_compounds",
+    "compound",
+    "compound_similar",
+    "compound_map",
     "chembl_data",
+    "bindingdb_ligands",
     "protein_record",
     "protein_search",
     "protein_map_ids",
-    "pubmed_record",
-    "who_data",
-    "protein_interactions",
-    "openfda",
-    "clinical_trials",
-    "opentargets",
-    "pathways",
-    "gene_record",
-    "clinvar",
     "protein_annotations",
-    "phenotypes",
-    "geo_datasets",
-    "dailymed",
-    "cancer_studies",
+    "protein_interactions",
+    "gene_record",
     "gene_expression",
-    "compound_lookup",
-    "bindingdb_ligands",
+    "clinvar",
+    "geo_datasets",
+    "cancer_studies",
+    "opentargets",
+    "phenotypes",
     "gwas_associations",
     "monarch_associations",
     "clinpgx",
+    "pathways",
+    "enzyme",
+    "pubmed_record",
+    "clinical_trials",
+    "who_data",
+    "drug",
     "cod_crystals",
-    "rhea_reactions",
-    "mcsa_sites",
-    "unichem_map",
-    "sabio_kinetics",
 }
 
 
 MATERIALS_TOOLS = {"material"}
-BRENDA_TOOLS = {"brenda"}
+BRENDA_TOOLS = {"enzyme_brenda"}
 
 
 async def test_server_exposes_exactly_the_base_tools():
@@ -58,9 +57,22 @@ async def test_server_adds_materials_tools_when_a_key_is_configured():
 async def test_guarded_tools_keep_their_input_schema():
     mcp = build_server()
     tools = {tool.name: tool for tool in await mcp.list_tools()}
-    props = tools["chem_compound"].inputSchema["properties"]
-    assert {"identifier", "id_type"} <= set(props)
-    assert tools["chem_compound"].inputSchema["required"] == ["identifier"]
+
+    compound_schema = tools["compound"].inputSchema
+    assert {"identifier", "source", "id_type", "properties", "limit"} <= set(
+        compound_schema["properties"]
+    )
+    assert compound_schema["required"] == ["identifier"]
+
+    enzyme_schema = tools["enzyme"].inputSchema
+    assert {"query", "aspect", "limit", "page"} <= set(enzyme_schema["properties"])
+    assert enzyme_schema["required"] == ["query"]
+
+    drug_schema = tools["drug"].inputSchema
+    assert {"query", "aspect", "source", "limit", "skip"} <= set(
+        drug_schema["properties"]
+    )
+    assert drug_schema["required"] == ["query"]
 
 
 async def test_biogrid_key_does_not_add_a_tool():
@@ -99,3 +111,10 @@ async def test_brenda_key_adds_a_tool():
     )
     names = {tool.name for tool in await build_server(service).list_tools()}
     assert names == EXPECTED_TOOLS | BRENDA_TOOLS
+
+
+async def test_readme_tool_table_matches_registered_tools():
+    readme = Path("README.md").read_text(encoding="utf-8")
+    # 只匹配「工具表」的行：| `tool_name` | 源 | ...；覆盖表/改名对照表都不长这样
+    names = set(re.findall(r"^\| `([a-z_]+)` \|", readme, re.M))
+    assert names == EXPECTED_TOOLS | MATERIALS_TOOLS | BRENDA_TOOLS
