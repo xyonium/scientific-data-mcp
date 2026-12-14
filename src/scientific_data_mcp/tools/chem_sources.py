@@ -1,4 +1,4 @@
-"""Additional chemistry sources: KEGG compounds and DailyMed labels."""
+"""Additional chemistry sources: DailyMed labels, BindingDB, COD, and UniChem."""
 
 from __future__ import annotations
 
@@ -16,9 +16,7 @@ ToolMap = dict[str, Callable]
 
 
 def register(mcp: FastMCP, service: Service) -> ToolMap:
-    kegg = service.providers["kegg"]
     dailymed = service.providers["dailymed"]
-    chebi = service.providers["chebi"]
     bindingdb = service.providers["bindingdb"]
     cod = service.providers["cod"]
     unichem = service.providers["unichem"]
@@ -93,72 +91,6 @@ def register(mcp: FastMCP, service: Service) -> ToolMap:
             "items": page["items"],
         }
 
-    @guarded_tool(mcp, name="compound_lookup", source="compound")
-    async def compound_lookup(
-        query: str, source: str = "chebi", limit: int = 5
-    ) -> dict:
-        """Look up compounds in ChEBI or KEGG.
-
-        Pick `source`:
-
-        - `chebi` (default): EBI ChEBI ontology; item shape is
-          `chebi_id/name/description/synonyms/type`. A name is searched; an
-          exact `CHEBI:15365` returns that term with synonyms.
-        - `kegg`: KEGG compound; item shape is
-          `entry/names/formula/exact_mass/mol_weight/pathways`. KEGG REST is
-          free for academic use; commercial use requires a KEGG license.
-
-        `query` is a compound name or source id (KEGG `C01405`). Only
-        upstream fields are returned; missing fields are omitted, nothing is
-        inferred or completed. Failures return an error dict (`error`,
-        `source`).
-
-        Args:
-            query: Compound name or ChEBI/KEGG id.
-            source: "chebi" or "kegg".
-            limit: Matches/records to return, 1-10 (default 5).
-        """
-        source = source.strip().lower()
-        if source not in ("chebi", "kegg"):
-            return tool_error(
-                f"invalid source: {source!r}",
-                hint="use one of: chebi, kegg",
-                source="compound",
-            )
-        if not query.strip():
-            return tool_error("query must not be empty", source=source)
-        if not 1 <= limit <= 10:
-            return tool_error(f"limit must be 1-10, got {limit}", source=source)
-        query = query.strip()
-        try:
-            if source == "chebi":
-                if re.match(r"^CHEBI[:_]\d+$", query, re.IGNORECASE):
-                    items = [await chebi.term(query)]
-                    source_url = (
-                        "https://www.ebi.ac.uk/chebi/searchId.do?"
-                        f"chebiId={items[0]['chebi_id']}"
-                    )
-                else:
-                    items = await chebi.search(query, limit)
-                    source_url = "https://www.ebi.ac.uk/chebi/"
-            else:
-                items = await kegg.compound(query, limit)
-                source_url = (
-                    f"https://www.kegg.jp/entry/{query}"
-                    if query.upper().startswith("C") and query[1:].isdigit()
-                    else f"https://www.kegg.jp/kegg-bin/search?query={quote(query)}"
-                )
-        except ValueError as exc:
-            return tool_error(str(exc), source=source)
-        except ProviderError as exc:
-            return provider_error_payload(exc, source)
-        return {
-            "source": source,
-            "source_url": source_url,
-            "count": len(items),
-            "items": items,
-        }
-
     @guarded_tool(mcp, name="cod_crystals", source="cod")
     async def cod_crystals(
         cod_id: str = "",
@@ -222,8 +154,8 @@ def register(mcp: FastMCP, service: Service) -> ToolMap:
             "items": items,
         }
 
-    @guarded_tool(mcp, name="unichem_map", source="unichem")
-    async def unichem_map(inchikey: str, limit: int = 20) -> dict:
+    @guarded_tool(mcp, name="compound_map", source="unichem")
+    async def compound_map(inchikey: str, limit: int = 20) -> dict:
         """Map an InChIKey to compound ids across UniChem sources.
 
         `inchikey` is a standard 27-character InChIKey (e.g.
@@ -255,7 +187,6 @@ def register(mcp: FastMCP, service: Service) -> ToolMap:
     return {
         "dailymed": dailymed_tool,
         "bindingdb_ligands": bindingdb_ligands,
-        "compound_lookup": compound_lookup,
         "cod_crystals": cod_crystals,
-        "unichem_map": unichem_map,
+        "compound_map": compound_map,
     }

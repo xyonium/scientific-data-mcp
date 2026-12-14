@@ -82,8 +82,8 @@ async def test_tool_envelope_and_validation(tools):
     respx.get(f"{BASE}/verbose_inchikey/{IK}").mock(
         return_value=httpx.Response(200, json=PAYLOAD)
     )
-    result = await tools["unichem_map"](IK, limit=2)
+    result = await tools["compound_map"](IK, limit=2)
     assert result["source"] == "unichem"
     assert result["count"] == 2
-    assert "invalid InChIKey" in (await tools["unichem_map"]("nope"))["error"]
-    assert "1-50" in (await tools["unichem_map"](IK, limit=0))["error"]
+    assert "invalid InChIKey" in (await tools["compound_map"]("nope"))["error"]
+    assert "1-50" in (await tools["compound_map"](IK, limit=0))["error"]

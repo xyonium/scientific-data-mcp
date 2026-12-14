@@ -16,7 +16,11 @@ CHEMBL = "https://www.ebi.ac.uk/chembl/api/data"
 @pytest.fixture
 async def tools():
     settings = Settings(
-        host_delays={"pubchem.ncbi.nlm.nih.gov": 0.0, "www.ebi.ac.uk": 0.0}
+        host_delays={
+            "pubchem.ncbi.nlm.nih.gov": 0.0,
+            "www.ebi.ac.uk": 0.0,
+            "rest.kegg.jp": 0.0,
+        }
     )
     service = build_service(settings)
     registered = register(FastMCP("test"), service)
@@ -42,57 +46,59 @@ def _mock_compound(cid=2244):
 
 
 @respx.mock
-async def test_chem_compound_returns_record(tools):
+async def test_compound_pubchem_envelope_and_miss(tools):
     _mock_compound()
-    result = await tools["chem_compound"]("aspirin")
-    assert result["source"] == "pubchem"
-    assert result["record"]["cid"] == 2244
-    assert result["record"]["molecular_formula"] == "C9H8O4"
-    assert result["source_url"] == "https://pubchem.ncbi.nlm.nih.gov/compound/2244"
+    res = await tools["compound"]("aspirin")
+    assert res["source"] == "pubchem" and res["count"] == 1 and "record" not in res
+    assert res["items"][0]["cid"] == 2244
+    assert res["items"][0]["molecular_formula"] == "C9H8O4"
+    assert res["source_url"] == "https://pubchem.ncbi.nlm.nih.gov/compound/2244"
+    respx.get(f"{PUBCHEM}/compound/name/nope/cids/JSON").mock(return_value=httpx.Response(404))
+    assert await tools["compound"]("nope") == {"source": "pubchem", "count": 0, "total": 0, "items": []}
 
 
 @respx.mock
-async def test_chem_compound_accepts_a_property_subset(tools):
+async def test_compound_accepts_a_property_subset(tools):
     _mock_compound()
     route = respx.get(url__regex=rf"{PUBCHEM}/compound/cid/2244/property/.*/JSON").mock(
         return_value=httpx.Response(
             200, json={"PropertyTable": {"Properties": [{"CID": 2244, "XLogP": 1.2}]}}
         )
     )
-    result = await tools["chem_compound"](
+    result = await tools["compound"](
         "aspirin", properties=["MolecularFormula", "XLogP"]
     )
     assert "MolecularFormula,XLogP" in route.calls.last.request.url.path
-    assert result["record"]["xlogp"] == 1.2
+    assert result["items"][0]["xlogp"] == 1.2
 
 
 @respx.mock
-async def test_chem_compound_rejects_unknown_property(tools):
-    result = await tools["chem_compound"]("aspirin", properties=["Nope"])
+async def test_compound_rejects_unknown_property(tools):
+    result = await tools["compound"]("aspirin", properties=["Nope"])
     assert "allowed" in result["hint"]
 
 
-@respx.mock
-async def test_chem_compound_missing_returns_error_dict(tools):
-    respx.get(f"{PUBCHEM}/compound/name/nope/cids/JSON").mock(return_value=httpx.Response(404))
-    result = await tools["chem_compound"]("nope")
-    assert "not_found" in result["error"]
+async def test_compound_param_validation(tools):
+    assert "pubchem" in (await tools["compound"]("aspirin", source="chebi", id_type="cid"))["hint"]
+    assert "pubchem" in (await tools["compound"]("aspirin", source="kegg", properties=["XLogP"]))["hint"]
+    assert "1-10" in (await tools["compound"]("aspirin", source="chebi", limit=11))["error"]
+    assert "invalid source" in (await tools["compound"]("aspirin", source="nope"))["error"]
 
 
-async def test_chem_compound_rejects_unknown_id_type(tools):
-    result = await tools["chem_compound"]("x", id_type="foo")
+async def test_compound_rejects_unknown_id_type(tools):
+    result = await tools["compound"]("x", id_type="foo")
     assert "name" in result["hint"]
 
 
 @respx.mock
-async def test_chem_similar_compounds_count(tools):
+async def test_compound_similar_count(tools):
     respx.post(f"{PUBCHEM}/compound/similarity/smiles/JSON").mock(
         return_value=httpx.Response(202, json={"Waiting": {"ListKey": "k1"}})
     )
     respx.get(f"{PUBCHEM}/compound/listkey/k1/cids/JSON").mock(
         return_value=httpx.Response(200, json={"IdentifierList": {"CID": [1, 2]}})
     )
-    result = await tools["chem_similar_compounds"]("CCO")
+    result = await tools["compound_similar"]("CCO")
     assert result["count"] == 2
     assert result["items"] == [{"cid": 1}, {"cid": 2}]
 
@@ -105,7 +111,7 @@ async def test_malformed_similarity_payload_is_drift(tools):
     respx.get(f"{PUBCHEM}/compound/listkey/k1/cids/JSON").mock(
         return_value=httpx.Response(200, json={"IdentifierList": {"CID": ["not-a-cid"]}})
     )
-    result = await tools["chem_similar_compounds"]("CCO")
+    result = await tools["compound_similar"]("CCO")
     assert result["suspect_drift"] is True
     assert result["action"] == "contact_admin"
 
@@ -116,7 +122,7 @@ async def test_unexpected_provider_bug_returns_error_dict(tools):
     respx.get(url__regex=rf"{PUBCHEM}/compound/cid/2244/property/.*/JSON").mock(
         return_value=httpx.Response(200, json={"PropertyTable": {"Properties": ["oops"]}})
     )
-    result = await tools["chem_compound"]("aspirin")
+    result = await tools["compound"]("aspirin")
     assert "unexpected" in result["error"]
     assert result["suspect_drift"] is True
 
