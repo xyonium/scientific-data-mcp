@@ -1,4 +1,4 @@
-"""Enzyme tools: BRENDA (key-gated SOAP), Rhea reactions, M-CSA sites."""
+"""Enzyme tools: Rhea/M-CSA/SABIO-RK (`enzyme`) and BRENDA (`enzyme_brenda`, key-gated SOAP)."""
 
 from __future__ import annotations
 
@@ -14,8 +14,24 @@ from ._guard import guarded_tool, provider_error_payload
 ToolMap = dict[str, Callable]
 
 _EC = re.compile(r"^\d+\.\d+\.\d+\.(?:\d+|n\d+)$", re.IGNORECASE)
-_UNIPROT = re.compile(r"^[A-Z0-9]{6,10}$", re.IGNORECASE)
+_UNIPROT = re.compile(
+    r"^(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})$",
+    re.IGNORECASE,
+)
+_NUMERIC = re.compile(r"^[0-9]+$")
+_ASPECTS = {"reactions": "rhea", "mechanism": "mcsa", "kinetics": "sabio"}
 _KINDS = ("km", "kcat", "ki", "kcat_km", "substrates", "names", "engineering")
+
+
+def _mcsa_params(q: str) -> dict[str, str] | None:
+    """Dispatch an M-CSA query string to EC, numeric M-CSA id, or UniProt filter."""
+    if _EC.match(q):
+        return {"entries.reactions.ecs.codes": q}
+    if _NUMERIC.match(q):
+        return {"entries.mcsa_ids": q}
+    if _UNIPROT.match(q):
+        return {"entries.proteins.sequences.uniprot_ids": q.upper()}
+    return None
 
 
 def register(mcp: FastMCP, service: Service) -> ToolMap:
@@ -25,163 +41,137 @@ def register(mcp: FastMCP, service: Service) -> ToolMap:
     brenda = service.providers.get("brenda")
     sabio = service.providers.get("sabio")
 
-    if rhea is not None:
+    if any((rhea, mcsa, sabio)):
 
-        @guarded_tool(mcp, name="rhea_reactions", source="rhea")
-        async def rhea_reactions(query: str, limit: int = 10) -> dict:
-            """Search Rhea expert-curated biochemical reactions.
-
-            `query` can be an EC number ("1.1.1.1"), a ChEBI id, a reaction
-            participant name, or a Rhea id. Returns Rhea id, equation,
-            approval status, comment, balanced/transport flags. Rhea links
-            reactions to EC numbers and ChEBI; it complements KEGG/Reactome
-            with a curated reaction layer. Only upstream fields are returned;
-            missing fields omitted, nothing is inferred. Failures return an
-            error dict (`error`, `source`).
-
-            Args:
-                query: EC number, ChEBI id, compound name, or Rhea id.
-                limit: Reactions to return, 1-50 (default 10).
-            """
-            if not query.strip():
-                return tool_error("query must not be empty", source="rhea")
-            if not 1 <= limit <= 50:
-                return tool_error(f"limit must be 1-50, got {limit}", source="rhea")
-            try:
-                page = await rhea.search(query.strip(), limit)
-            except ProviderError as exc:
-                return provider_error_payload(exc, "rhea")
-            items = page["items"][:limit]
-            return {
-                "source": "rhea",
-                "source_url": "https://www.rhea-db.org/",
-                "count": len(items),
-                "total": page["total"],
-                "items": items,
-            }
-
-        tools["rhea_reactions"] = rhea_reactions
-
-    if mcsa is not None:
-
-        @guarded_tool(mcp, name="mcsa_sites", source="mcsa")
-        async def mcsa_sites(
-            enzyme: str = "",
-            uniprot: str = "",
-            mcsa_id: str = "",
-            limit: int = 5,
+        @guarded_tool(mcp, name="enzyme", source="enzyme")
+        async def enzyme(
+            query: str, aspect: str = "reactions", limit: int = 10, page: int = 1
         ) -> dict:
-            """Fetch M-CSA enzyme mechanisms and catalytic residues.
+            """Look up enzyme reactions, catalytic mechanisms, or kinetics.
 
-            Provide exactly one filter: `enzyme` (EC number), `uniprot`
-            accession, or `mcsa_id`. Returns enzyme name, EC numbers,
-            reference UniProt, mechanism description, reaction participants
-            and catalytic residues with their roles/PDB chain. M-CSA is
-            hand-curated structural mechanism data; it complements
-            BRENDA/SABIO-RK kinetics. Only upstream fields are returned;
-            missing fields omitted, nothing is inferred. Failures return an
-            error dict (`error`, `source`).
+            Select `aspect`:
+
+            - `reactions` (default, Rhea): expert-curated biochemical reactions.
+              `query` can be an EC number ("1.1.1.1"), a ChEBI id, a reaction
+              participant name, or a Rhea id. Returns Rhea id, equation,
+              approval status, comment, balanced/transport flags (`limit` 1-50,
+              `page` ignored).
+            - `mechanism` (M-CSA): hand-curated catalytic mechanisms and active-site
+              residues. `query` is dispatched automatically as an EC number
+              ("1.1.1.1"), numeric M-CSA id ("255"), or UniProt accession
+              ("P00334"). Returns enzyme name, EC numbers, reference UniProt,
+              mechanism description, reaction participants, and catalytic residues
+              with their roles/PDB chain (`limit` 1-20, `page` ignored).
+            - `kinetics` (SABIO-RK): kinetic law entries by full EC number
+              ("1.1.1.1"). Returns kinetic parameters (kcat, Km, Ki, kcat/Km...),
+              units, organism, enzyme/mutant, reaction equation,
+              pH/temperature/buffer, and PubMed reference (`limit` 1-50,
+              1-based `page` with `next_page`). Complements `enzyme_brenda`
+              with experimental conditions.
+
+            Only upstream fields are returned; missing fields are omitted and
+            nothing is inferred or completed. Empty results return `count: 0`
+            with an empty `items` list. Failures return an error dict (`error`,
+            `source`) instead of raising.
 
             Args:
-                enzyme: EC number, e.g. "1.1.1.1".
-                uniprot: UniProt accession.
-                mcsa_id: Numeric M-CSA entry id.
-                limit: Entries to return, 1-20 (default 5).
+                query: EC/ChEBI/compound/Rhea id (`reactions`); EC/M-CSA id/UniProt (`mechanism`); full EC (`kinetics`).
+                aspect: One of "reactions" (default), "mechanism", or "kinetics".
+                limit: Entries to return: 1-50 for reactions/kinetics, 1-20 for mechanism (default 10).
+                page: 1-based page for `aspect="kinetics"` only (default 1; ignored otherwise).
             """
-            filters = [x for x in (enzyme.strip(), uniprot.strip(), mcsa_id.strip()) if x]
-            if len(filters) != 1:
+            aspect_norm = aspect.strip().lower()
+            source = _ASPECTS.get(aspect_norm)
+            if source is None:
                 return tool_error(
-                    "provide exactly one of enzyme, uniprot, mcsa_id",
-                    source="mcsa",
+                    f"invalid aspect: {aspect!r}",
+                    hint=f"use one of: {', '.join(_ASPECTS)}",
+                    source="enzyme",
                 )
-            if not 1 <= limit <= 20:
-                return tool_error(f"limit must be 1-20, got {limit}", source="mcsa")
-            params: dict[str, str] = {}
-            if enzyme.strip():
-                if not _EC.match(enzyme.strip()):
-                    return tool_error(
-                        f"invalid EC number: {enzyme.strip()!r}",
-                        hint='use a full EC number such as "1.1.1.1"',
-                        source="mcsa",
-                    )
-                params["entries.reactions.ecs.codes"] = enzyme.strip()
-            elif uniprot.strip():
-                if not _UNIPROT.match(uniprot.strip()):
-                    return tool_error(
-                        f"invalid UniProt accession: {uniprot.strip()!r}",
-                        source="mcsa",
-                    )
-                params["entries.proteins.sequences.uniprot_ids"] = uniprot.strip().upper()
-            else:
-                if not mcsa_id.strip().isdigit():
-                    return tool_error(f"invalid M-CSA id: {mcsa_id.strip()!r}", source="mcsa")
-                params["entries.mcsa_ids"] = mcsa_id.strip()
-            try:
-                page = await mcsa.entries(params, limit)
-            except ProviderError as exc:
-                return provider_error_payload(exc, "mcsa")
-            return {
-                "source": "mcsa",
-                "source_url": "https://www.ebi.ac.uk/thornton-srv/m-csa/",
-                "count": len(page["items"]),
-                "total": page["total"],
-                "items": page["items"],
-            }
-
-        tools["mcsa_sites"] = mcsa_sites
-
-    if sabio is not None:
-
-        @guarded_tool(mcp, name="sabio_kinetics", source="sabio")
-        async def sabio_kinetics(
-            ec_number: str, page: int = 1, limit: int = 20
-        ) -> dict:
-            """Fetch SABIO-RK kinetic law entries by EC number.
-
-            Returns kinetic parameters (kcat, Km, Ki, kcat/Km...), units,
-            organism, enzyme/mutant, reaction equation, pH/temperature/buffer
-            and PubMed reference. SABIO-RK includes experimental conditions
-            that BRENDA rows do not; use it alongside `brenda`. Only upstream
-            fields are returned; missing fields omitted, nothing is inferred.
-            Failures return an error dict (`error`, `source`).
-
-            Args:
-                ec_number: Full EC number, e.g. "1.1.1.1".
-                page: 1-based page (default 1).
-                limit: Entries per page, 1-50 (default 20).
-            """
-            ec = ec_number.strip()
-            if not _EC.match(ec):
+            q = query.strip()
+            if not q:
+                return tool_error("query must not be empty", source=source)
+            max_limit = 20 if aspect_norm == "mechanism" else 50
+            if not 1 <= limit <= max_limit:
                 return tool_error(
-                    f"invalid EC number: {ec!r}",
+                    f"limit must be 1-{max_limit}, got {limit}", source=source
+                )
+
+            if aspect_norm == "reactions":
+                if rhea is None:
+                    return tool_error("rhea provider is not configured", source="rhea")
+                try:
+                    result = await rhea.search(q, limit)
+                except ProviderError as exc:
+                    return provider_error_payload(exc, "rhea")
+                items = result["items"][:limit]
+                return {
+                    "source": "rhea",
+                    "aspect": "reactions",
+                    "source_url": "https://www.rhea-db.org/",
+                    "count": len(items),
+                    "total": result["total"],
+                    "items": items,
+                }
+
+            if aspect_norm == "mechanism":
+                if mcsa is None:
+                    return tool_error("mcsa provider is not configured", source="mcsa")
+                params = _mcsa_params(q)
+                if params is None:
+                    return tool_error(
+                        f"query {q!r} is not a valid EC number, M-CSA id, or UniProt accession",
+                        hint=(
+                            'for aspect="mechanism", pass an EC number ("1.1.1.1"), '
+                            'numeric M-CSA id ("255"), or UniProt accession ("P00334")'
+                        ),
+                        source="mcsa",
+                    )
+                try:
+                    result = await mcsa.entries(params, limit)
+                except ProviderError as exc:
+                    return provider_error_payload(exc, "mcsa")
+                return {
+                    "source": "mcsa",
+                    "aspect": "mechanism",
+                    "source_url": "https://www.ebi.ac.uk/thornton-srv/m-csa/",
+                    "count": len(result["items"]),
+                    "total": result["total"],
+                    "items": result["items"],
+                }
+
+            if sabio is None:
+                return tool_error("sabio provider is not configured", source="sabio")
+            if not _EC.match(q):
+                return tool_error(
+                    f"invalid EC number: {q!r}",
                     hint='use a full EC number such as "1.1.1.1"',
                     source="sabio",
                 )
             if not 1 <= page <= 10_000:
                 return tool_error(f"page out of range: {page}", source="sabio")
-            if not 1 <= limit <= 50:
-                return tool_error(f"limit must be 1-50, got {limit}", source="sabio")
             try:
-                result = await sabio.kinetics(ec, page, limit)
+                result = await sabio.kinetics(q, page, limit)
             except ProviderError as exc:
                 return provider_error_payload(exc, "sabio")
             total = result["total"]
             next_page = page + 1 if page * result["page_size"] < total else None
             return {
                 "source": "sabio",
-                "source_url": f"https://sabiork.h-its.org/ui/search?q=ecnumber:{ec}",
+                "aspect": "kinetics",
+                "source_url": f"https://sabiork.h-its.org/ui/search?q=ecnumber:{q}",
                 "count": len(result["items"]),
                 "total": total,
                 "next_page": next_page,
                 "items": result["items"],
             }
 
-        tools["sabio_kinetics"] = sabio_kinetics
+        tools["enzyme"] = enzyme
 
     if brenda is not None:
 
-        @guarded_tool(mcp, name="brenda", source="brenda")
-        async def brenda_tool(
+        @guarded_tool(mcp, name="enzyme_brenda", source="brenda")
+        async def enzyme_brenda(
             enzyme: str, kind: str = "km", organism: str = "", limit: int = 20
         ) -> dict:
             """Fetch BRENDA enzyme data by EC number (requires registration).
@@ -235,6 +225,6 @@ def register(mcp: FastMCP, service: Service) -> ToolMap:
                 "items": items[:limit],
             }
 
-        tools["brenda"] = brenda_tool
+        tools["enzyme_brenda"] = enzyme_brenda
 
     return tools

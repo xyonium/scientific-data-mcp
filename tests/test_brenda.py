@@ -86,20 +86,19 @@ async def test_auth_error_mapping(provider):
 
 
 async def test_tool_envelope_and_validation(tools):
-    result = await tools["brenda"]("1.1.1.1", kind="km", limit=1)
+    result = await tools["enzyme_brenda"]("1.1.1.1", kind="km", limit=1)
     assert result["source"] == "brenda"
     assert result["count"] == 1
     assert result["total"] == 2
-    assert "invalid EC" in (await tools["brenda"]("1.1.1"))["error"]
-    assert (await tools["brenda"]("1.1.1.n1"))["count"] == 2
-    assert "invalid kind" in (await tools["brenda"]("1.1.1.1", kind="nope"))["error"]
-    assert "1-100" in (await tools["brenda"]("1.1.1.1", limit=0))["error"]
+    assert "invalid EC" in (await tools["enzyme_brenda"]("1.1.1"))["error"]
+    assert (await tools["enzyme_brenda"]("1.1.1.n1"))["count"] == 2
+    assert "invalid kind" in (await tools["enzyme_brenda"]("1.1.1.1", kind="nope"))["error"]
+    assert "1-100" in (await tools["enzyme_brenda"]("1.1.1.1", limit=0))["error"]
 
 
 async def test_no_credentials_no_provider():
     service = build_service(Settings())
     assert "brenda" not in service.providers
     registered = register(FastMCP("test"), service)
-    assert "brenda" not in registered
-    assert {"rhea_reactions", "mcsa_sites"} <= set(registered)
+    assert "enzyme" in registered and "enzyme_brenda" not in registered
     await service.aclose()

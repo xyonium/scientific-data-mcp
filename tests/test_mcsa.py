@@ -97,12 +97,31 @@ async def test_missing_results_is_drift(provider):
 
 @respx.mock
 async def test_tool_filters_and_validation(tools):
-    respx.get(f"{BASE}/api/entries/").mock(
+    route = respx.get(f"{BASE}/api/entries/").mock(
         return_value=httpx.Response(200, json=PAYLOAD)
     )
-    result = await tools["mcsa_sites"]("1.1.1.1", limit=1)
+    result = await tools["enzyme"]("1.1.1.1", aspect="mechanism", limit=1)
     assert result["source"] == "mcsa"
+    assert result["aspect"] == "mechanism"
     assert result["count"] == 1
-    assert "exactly one" in (await tools["mcsa_sites"]())["error"]
-    assert "invalid EC" in (await tools["mcsa_sites"]("1.1.1"))["error"]
-    assert "invalid UniProt" in (await tools["mcsa_sites"](uniprot="XX"))["error"]
+    assert route.calls.last.request.url.params["entries.reactions.ecs.codes"] == "1.1.1.1"
+
+    await tools["enzyme"]("255", aspect="mechanism", limit=1)
+    assert route.calls.last.request.url.params["entries.mcsa_ids"] == "255"
+
+    assert "query" in (await tools["enzyme"](" ", aspect="mechanism"))["error"]
+    assert "M-CSA" in (await tools["enzyme"]("1.1.1", aspect="mechanism"))["hint"]
+    assert "M-CSA" in (await tools["enzyme"]("XX", aspect="mechanism"))["hint"]
+
+
+@respx.mock
+async def test_enzyme_mechanism_query_dispatch_and_limits(tools):
+    route = respx.get(f"{BASE}/api/entries/").mock(
+        return_value=httpx.Response(200, json=PAYLOAD)
+    )
+    res = await tools["enzyme"]("p00334", aspect="mechanism", limit=1, page=3)
+    assert res["source"] == "mcsa" and res["aspect"] == "mechanism"
+    assert route.calls.last.request.url.params["entries.proteins.sequences.uniprot_ids"] == "P00334"
+    assert "M-CSA" in (await tools["enzyme"]("ASPIRIN", aspect="mechanism"))["hint"]
+    assert "20" in (await tools["enzyme"]("1.1.1.1", aspect="mechanism", limit=21))["error"]
+    assert "invalid aspect" in (await tools["enzyme"]("1.1.1.1", aspect="nope"))["error"]

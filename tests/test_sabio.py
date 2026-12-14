@@ -105,9 +105,11 @@ async def test_tool_envelope_and_validation(tools):
     respx.get(f"{BASE}/kinlaw-entry/json").mock(
         return_value=httpx.Response(200, json=PAYLOAD)
     )
-    result = await tools["sabio_kinetics"]("1.1.1.1", limit=1)
+    result = await tools["enzyme"]("1.1.1.1", aspect="kinetics", limit=1)
     assert result["source"] == "sabio"
+    assert result["aspect"] == "kinetics"
     assert result["count"] == 1
     assert result["next_page"] == 2
-    assert "invalid EC" in (await tools["sabio_kinetics"]("1.1.1"))["error"]
-    assert "1-50" in (await tools["sabio_kinetics"]("1.1.1.1", limit=0))["error"]
+    assert "invalid EC" in (await tools["enzyme"]("1.1.1", aspect="kinetics"))["error"]
+    assert "1-50" in (await tools["enzyme"]("1.1.1.1", aspect="kinetics", limit=0))["error"]
+    assert "50" in (await tools["enzyme"]("1.1.1.1", aspect="kinetics", limit=51))["error"]

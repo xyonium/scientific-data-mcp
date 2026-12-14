@@ -81,7 +81,9 @@ async def test_tool(tools):
     respx.get(f"{BASE}/rhea").mock(
         return_value=httpx.Response(200, json=PAYLOAD)
     )
-    result = await tools["rhea_reactions"]("1.1.1.1", limit=1)
+    result = await tools["enzyme"]("1.1.1.1", limit=1, page=2)
     assert result["source"] == "rhea"
+    assert result["aspect"] == "reactions"
     assert result["count"] == 1
-    assert "query" in (await tools["rhea_reactions"](" "))["error"]
+    assert "query" in (await tools["enzyme"](" "))["error"]
+    assert "50" in (await tools["enzyme"]("1.1.1.1", limit=51))["error"]
