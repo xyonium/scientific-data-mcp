@@ -10,7 +10,7 @@ from scientific_data_mcp.errors import UpstreamDrift
 from scientific_data_mcp.http import PoliteClient
 from scientific_data_mcp.providers.dailymed import DailyMedProvider
 from scientific_data_mcp.runtime import build_service
-from scientific_data_mcp.tools.chem_sources import register
+from scientific_data_mcp.tools.clinical import register
 
 BASE = "https://dailymed.nlm.nih.gov/dailymed/services/v2"
 
@@ -36,7 +36,13 @@ async def provider():
 
 @pytest.fixture
 async def tools():
-    settings = Settings(host_delays={"dailymed.nlm.nih.gov": 0.0, "rest.kegg.jp": 0.0})
+    settings = Settings(
+        host_delays={
+            "dailymed.nlm.nih.gov": 0.0,
+            "api.fda.gov": 0.0,
+            "clinicaltrials.gov": 0.0,
+        }
+    )
     service = build_service(settings)
     registered = register(FastMCP("test"), service)
     yield registered
@@ -74,12 +80,13 @@ async def test_tool_envelope_and_validation(tools):
     respx.get(f"{BASE}/spls.json").mock(
         return_value=httpx.Response(200, json=PAYLOAD)
     )
-    result = await tools["dailymed"]("aspirin", limit=1)
+    result = await tools["drug"]("aspirin", source="dailymed", limit=1)
     assert result["source"] == "dailymed"
+    assert "fallback_from" not in result
     assert result["count"] == 1
     assert result["total"] == 1058
-    assert "query" in (await tools["dailymed"](" "))["error"]
-    assert "1-20" in (await tools["dailymed"]("x", limit=0))["error"]
+    assert "query" in (await tools["drug"](" ", source="dailymed"))["error"]
+    assert "1-10" in (await tools["drug"]("x", source="dailymed", limit=0))["error"]
 
 
 @respx.mock
@@ -87,8 +94,16 @@ async def test_limit_upper_bound(tools):
     respx.get(f"{BASE}/spls.json").mock(
         return_value=httpx.Response(200, json={"data": [], "metadata": {"total_elements": 0}})
     )
-    assert (await tools["dailymed"]("aspirin", limit=20))["count"] == 0
-    assert "1-20" in (await tools["dailymed"]("aspirin", limit=21))["error"]
+    assert (await tools["drug"]("aspirin", source="dailymed", limit=10))["count"] == 0
+    assert "1-10" in (await tools["drug"]("aspirin", source="dailymed", limit=11))["error"]
+
+
+@respx.mock
+async def test_dailymed_error_reports_dailymed_source(tools):
+    respx.get(f"{BASE}/spls.json").mock(return_value=httpx.Response(200, json={}))
+    res = await tools["drug"]("aspirin", source="dailymed")
+    assert res["source"] == "dailymed"
+    assert res["suspect_drift"] is True
 
 
 @respx.mock

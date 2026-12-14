@@ -1,4 +1,4 @@
-"""Clinical/regulatory tools: openFDA and ClinicalTrials.gov."""
+"""Clinical/regulatory tools: openFDA, DailyMed and ClinicalTrials.gov."""
 
 from __future__ import annotations
 
@@ -8,56 +8,157 @@ from urllib.parse import quote
 from mcp.server.fastmcp import FastMCP
 
 from ..errors import ProviderError, tool_error
-from ..providers.openfda import ENDPOINTS as FDA_ENDPOINTS
 from ..runtime import Service
 from ._guard import guarded_tool, provider_error_payload
 
 ToolMap = dict[str, Callable]
 
+DRUG_ASPECTS = {
+    "label": "drug/label",
+    "adverse_event": "drug/event",
+    "enforcement": "drug/enforcement",
+}
+DRUG_SOURCES = ("auto", "openfda", "dailymed")
+
+
+def _dailymed_url(query: str) -> str:
+    return (
+        "https://dailymed.nlm.nih.gov/dailymed/search.cfm"
+        f"?labeltype=all&query={quote(query)}"
+    )
+
 
 def register(mcp: FastMCP, service: Service) -> ToolMap:
     openfda = service.providers["openfda"]
+    dailymed = service.providers["dailymed"]
     clinicaltrials = service.providers["clinicaltrials"]
 
-    @guarded_tool(mcp, name="openfda", source="openfda")
-    async def openfda_tool(
-        query: str, endpoint: str = "drug/label", limit: int = 3, skip: int = 0
+    @guarded_tool(mcp, name="drug", source="drug")
+    async def drug(
+        query: str,
+        aspect: str = "label",
+        source: str = "auto",
+        limit: int = 3,
+        skip: int = 0,
     ) -> dict:
-        """Search openFDA drug labels, adverse events or enforcement reports.
+        """Search drug labels, adverse events or enforcement reports (openFDA and DailyMed).
 
-        `query` is an openFDA search expression (field:term), for example
-        `openfda.brand_name:"advil"` or `indications_and_usage:"pain"` for
-        labels, `patient.drug.medicinalproduct:"ibuprofen"` for events, and
-        `reason_for_recall:"contamination"` for enforcement. No matches are a
-        normal `count: 0`, not an error.
+        Pick `aspect`:
+        - `label` (default): openFDA `drug/label` (falls back to DailyMed SPL
+          label metadata on empty plain-name queries when `source="auto"` and
+          `skip=0`). If `query` contains `:`, it is passed verbatim as an
+          openFDA search expression (no fallback); otherwise it is treated as
+          a drug name and expanded to an OR query across brand, generic and
+          substance names.
+        - `adverse_event`: openFDA `drug/event` (pass a fielded expression,
+          e.g. `patient.drug.medicinalproduct:"ibuprofen"`).
+        - `enforcement`: openFDA `drug/enforcement` (e.g.
+          `reason_for_recall:"contamination"`).
 
-        Records are upstream JSON and can be large (a drug label is ~10 KB),
-        so the default limit is 3; keep it small. An optional free
-        OPENFDA_API_KEY raises rate limits but is not required.
+        Pick `source`:
+        - `auto` (default): query openFDA; fall back to DailyMed only when
+          `aspect="label"`, `query` has no `:`, `skip == 0`, and openFDA
+          succeeds with `total == 0` (adds `fallback_from: "openfda"`).
+        - `openfda`: query openFDA only (optional `OPENFDA_API_KEY` raises
+          rate limits).
+        - `dailymed`: query DailyMed SPL metadata only (requires
+          `aspect="label"`, a plain drug name without `:`, and `skip == 0`).
+
+        Records from openFDA can be large (~10 KB per label), so default
+        `limit` is 3 (range 1-10). `skip` (0-1000) is openFDA-only. Only
+        upstream fields are returned; missing fields are omitted and nothing
+        is inferred or completed. No matches are a normal `count: 0`, not an
+        error; failures return an error dict (`error`, `source`) instead of
+        raising.
 
         Args:
-            query: openFDA search expression.
-            endpoint: "drug/label", "drug/event" or "drug/enforcement".
+            query: Drug name (for `label`) or fielded openFDA search expression.
+            aspect: "label" (default), "adverse_event", or "enforcement".
+            source: "auto" (default), "openfda", or "dailymed".
             limit: Records to return, 1-10 (default 3).
-            skip: Records to skip, 0-1000.
+            skip: openFDA records to skip, 0-1000 (default 0).
         """
-        endpoint = endpoint.strip().lower()
-        if endpoint not in FDA_ENDPOINTS:
+        aspect = aspect.strip().lower()
+        if aspect not in DRUG_ASPECTS:
             return tool_error(
-                f"invalid endpoint: {endpoint!r}",
-                hint=f"use one of: {', '.join(FDA_ENDPOINTS)}",
-                source="openfda",
+                f"invalid aspect: {aspect!r}",
+                hint=f"use one of: {', '.join(DRUG_ASPECTS)}",
+                source="drug",
             )
-        if not query.strip():
-            return tool_error("query must not be empty", source="openfda")
+        source = source.strip().lower()
+        if source not in DRUG_SOURCES:
+            return tool_error(
+                f"invalid source: {source!r}",
+                hint=f"use one of: {', '.join(DRUG_SOURCES)}",
+                source="drug",
+            )
+        q = query.strip()
+        if not q:
+            return tool_error("query must not be empty", source="drug")
         if not 1 <= limit <= 10:
-            return tool_error(f"limit must be 1-10, got {limit}", source="openfda")
+            return tool_error(f"limit must be 1-10, got {limit}", source="drug")
         if not 0 <= skip <= 1000:
-            return tool_error(f"skip must be 0-1000, got {skip}", source="openfda")
+            return tool_error(f"skip must be 0-1000, got {skip}", source="drug")
+
+        if source == "dailymed":
+            if aspect != "label":
+                return tool_error(
+                    f"source='dailymed' does not support aspect={aspect!r}",
+                    hint="DailyMed only provides drug label metadata; use source='openfda' or 'auto'.",
+                    source="dailymed",
+                )
+            if ":" in q:
+                return tool_error(
+                    "source='dailymed' does not support fielded queries with ':'",
+                    hint="DailyMed only accepts a plain drug name without ':'.",
+                    source="dailymed",
+                )
+            if skip > 0:
+                return tool_error(
+                    "source='dailymed' does not support skip pagination",
+                    hint="DailyMed does not support skip > 0; omit skip or use openFDA.",
+                    source="dailymed",
+                )
+            try:
+                page = await dailymed.search(q, limit)
+            except ProviderError as exc:
+                return provider_error_payload(exc, "dailymed")
+            return {
+                "source": "dailymed",
+                "source_url": _dailymed_url(q),
+                "count": len(page["items"]),
+                "total": page["total"],
+                "items": page["items"],
+            }
+
+        endpoint = DRUG_ASPECTS[aspect]
+        is_plain_label = aspect == "label" and ":" not in q
+        fda_query = (
+            f'openfda.brand_name:"{q}"+OR+'
+            f'openfda.generic_name:"{q}"+OR+'
+            f'openfda.substance_name:"{q}"'
+            if is_plain_label
+            else q
+        )
         try:
-            page = await openfda.search(endpoint, query.strip(), limit, skip)
+            page = await openfda.search(endpoint, fda_query, limit, skip)
         except ProviderError as exc:
             return provider_error_payload(exc, "openfda")
+
+        if source == "auto" and is_plain_label and skip == 0 and page["total"] == 0:
+            try:
+                dm_page = await dailymed.search(q, limit)
+            except ProviderError as exc:
+                return provider_error_payload(exc, "dailymed")
+            return {
+                "source": "dailymed",
+                "source_url": _dailymed_url(q),
+                "count": len(dm_page["items"]),
+                "total": dm_page["total"],
+                "items": dm_page["items"],
+                "fallback_from": "openfda",
+            }
+
         return {
             "source": "openfda",
             "source_url": f"https://open.fda.gov/apis/{endpoint}/",
@@ -110,4 +211,4 @@ def register(mcp: FastMCP, service: Service) -> ToolMap:
             "next_cursor": page["next_cursor"],
         }
 
-    return {"openfda": openfda_tool, "clinical_trials": clinical_trials}
+    return {"drug": drug, "clinical_trials": clinical_trials}

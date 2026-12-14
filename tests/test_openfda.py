@@ -24,7 +24,13 @@ async def provider():
 
 @pytest.fixture
 async def tools():
-    settings = Settings(host_delays={"api.fda.gov": 0.0, "clinicaltrials.gov": 0.0})
+    settings = Settings(
+        host_delays={
+            "api.fda.gov": 0.0,
+            "dailymed.nlm.nih.gov": 0.0,
+            "clinicaltrials.gov": 0.0,
+        }
+    )
     service = build_service(settings)
     registered = register(FastMCP("test"), service)
     yield registered
@@ -87,12 +93,82 @@ async def test_tool_empty_and_validation(tools):
             404, json={"error": {"code": "NOT_FOUND", "message": "No matches found!"}}
         )
     )
-    result = await tools["openfda"]('openfda.brand_name:"zzzz"')
+    result = await tools["drug"]('openfda.brand_name:"zzzz"')
+    assert result["source"] == "openfda"
     assert result["count"] == 0
     assert result["items"] == []
-    assert "endpoint" in (await tools["openfda"]("x", endpoint="nope"))["error"]
-    assert "limit" in (await tools["openfda"]("x", limit=0))["error"]
-    assert "skip" in (await tools["openfda"]("x", skip=-1))["error"]
+    assert "aspect" in (await tools["drug"]("x", aspect="nope"))["error"]
+    assert "source" in (await tools["drug"]("x", source="nope"))["error"]
+    assert "query" in (await tools["drug"](" "))["error"]
+    assert "limit" in (await tools["drug"]("x", limit=0))["error"]
+    assert "limit" in (await tools["drug"]("x", limit=11))["error"]
+    assert "skip" in (await tools["drug"]("x", skip=-1))["error"]
+
+
+@respx.mock
+async def test_drug_label_or_query_and_aspects(tools):
+    label_route = respx.get(url__regex=rf"{BASE}/drug/label\.json\?.*").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "l1"}], "meta": {"results": {"total": 1}}})
+    )
+    event_route = respx.get(url__regex=rf"{BASE}/drug/event\.json\?.*").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "e1"}], "meta": {"results": {"total": 1}}})
+    )
+    enforce_route = respx.get(url__regex=rf"{BASE}/drug/enforcement\.json\?.*").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "r1"}], "meta": {"results": {"total": 1}}})
+    )
+    res_label = await tools["drug"]("advil")
+    assert res_label["source"] == "openfda" and res_label["count"] == 1
+    assert "fallback_from" not in res_label
+    raw_label_url = str(label_route.calls.last.request.url)
+    assert 'openfda.brand_name:%22advil%22+OR+openfda.generic_name:%22advil%22+OR+openfda.substance_name:%22advil%22' in raw_label_url
+
+    res_event = await tools["drug"]('patient.drug.medicinalproduct:"ibuprofen"', aspect="adverse_event")
+    assert res_event["source"] == "openfda" and event_route.called
+    assert "patient.drug.medicinalproduct" in str(event_route.calls.last.request.url)
+
+    res_enforce = await tools["drug"]('reason_for_recall:"contamination"', aspect="enforcement")
+    assert res_enforce["source"] == "openfda" and enforce_route.called
+
+
+@respx.mock
+async def test_drug_auto_fallback_and_guards(tools):
+    respx.get(url__regex=rf"{BASE}/drug/label\.json\?.*").mock(
+        return_value=httpx.Response(404, json={"error": {"code": "NOT_FOUND"}})
+    )
+    respx.get("https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json").mock(
+        return_value=httpx.Response(200, json={"data": [{"setid": "s1", "title": "X"}], "metadata": {"total_elements": 1}})
+    )
+    hit = await tools["drug"]("advil")
+    assert hit["source"] == "dailymed" and hit["fallback_from"] == "openfda" and hit["count"] == 1
+    assert "fallback_from" not in (await tools["drug"]('openfda.brand_name:"zzzz"'))
+    assert "fallback_from" not in (await tools["drug"]("advil", skip=3))
+    assert "fallback_from" not in (await tools["drug"]("advil", source="openfda"))
+    assert "DailyMed" in (await tools["drug"]("x", aspect="adverse_event", source="dailymed"))["hint"]
+    assert "DailyMed" in (await tools["drug"]("a:b", source="dailymed"))["hint"]
+    assert "DailyMed" in (await tools["drug"]("advil", source="dailymed", skip=1))["hint"]
+
+
+@respx.mock
+async def test_drug_fallback_both_empty_preserves_fallback_from(tools):
+    respx.get(url__regex=rf"{BASE}/drug/label\.json\?.*").mock(
+        return_value=httpx.Response(404, json={"error": {"code": "NOT_FOUND"}})
+    )
+    respx.get("https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json").mock(
+        return_value=httpx.Response(200, json={"data": [], "metadata": {"total_elements": 0}})
+    )
+    miss = await tools["drug"]("zzzzunknown")
+    assert miss["source"] == "dailymed"
+    assert miss["fallback_from"] == "openfda"
+    assert miss["count"] == 0
+    assert miss["total"] == 0
+    assert miss["items"] == []
+
+
+@respx.mock
+async def test_drug_no_fallback_on_openfda_drift(tools):
+    respx.get(url__regex=rf"{BASE}/drug/label\.json\?.*").mock(return_value=httpx.Response(200, json={"meta": {}}))
+    res = await tools["drug"]("advil")
+    assert res["source"] == "openfda" and res["suspect_drift"] is True
 
 
 @respx.mock
