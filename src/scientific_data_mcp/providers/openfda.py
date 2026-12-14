@@ -6,6 +6,8 @@ which is a normal empty result, not an error.
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from ..config import Settings
 from ..errors import NotFound, UpstreamDrift
 from ..http import PoliteClient
@@ -26,12 +28,11 @@ class OpenFdaProvider(Provider):
     async def search(
         self, endpoint: str, query: str, limit: int = 3, skip: int = 0
     ) -> dict:
-        params: dict = {"search": query, "limit": limit, "skip": skip}
+        qs = f"search={quote(query, safe='+:')}&limit={limit}&skip={skip}"
         if self._key:
-            params["api_key"] = self._key
+            qs += f"&api_key={quote(self._key, safe='')}"
         resp = await self.http.get_response(
-            f"{self.base_url}/{endpoint}.json",
-            params=params,
+            f"{self.base_url}/{endpoint}.json?{qs}",
             allow_status=(404,),
         )
         if resp.status_code == 404:

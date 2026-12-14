@@ -105,3 +105,13 @@ async def test_api_key_is_sent_when_configured():
         )
         await provider.search("drug/label", "x", 1, 0)
         assert route.calls.last.request.url.params["api_key"] == "key123"
+
+
+@respx.mock
+async def test_search_preserves_literal_plus_or(provider):
+    route = respx.get(url__regex=rf"{BASE}/drug/label\.json\?.*").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "1"}], "meta": {"results": {"total": 39}}})
+    )
+    page = await provider.search("drug/label", 'openfda.brand_name:"advil"+OR+openfda.generic_name:"advil"', 3, 0)
+    raw_url = str(route.calls.last.request.url)
+    assert "+OR+" in raw_url and "%2B" not in raw_url and page["total"] == 39
