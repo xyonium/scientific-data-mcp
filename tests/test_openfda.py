@@ -191,3 +191,21 @@ async def test_search_preserves_literal_plus_or(provider):
     page = await provider.search("drug/label", 'openfda.brand_name:"advil"+OR+openfda.generic_name:"advil"', 3, 0)
     raw_url = str(route.calls.last.request.url)
     assert "+OR+" in raw_url and "%2B" not in raw_url and page["total"] == 39
+
+
+@respx.mock
+async def test_drug_escapes_quotes_and_backslashes_in_plain_query(tools):
+    def _respond(request: httpx.Request) -> httpx.Response:
+        if "%22%22advil" in str(request.url):
+            return httpx.Response(400, json={"error": {"code": "BAD_REQUEST"}})
+        return httpx.Response(
+            200, json={"results": [{"id": "l1"}], "meta": {"results": {"total": 1}}}
+        )
+
+    route = respx.get(url__regex=rf"{BASE}/drug/label\.json\?.*").mock(side_effect=_respond)
+    res = await tools["drug"]('"advil\\1"', source="openfda")
+    assert "error" not in res
+    assert "suspect_drift" not in res
+    assert res["source"] == "openfda"
+    raw_url = str(route.calls.last.request.url)
+    assert "openfda.brand_name:%22%5C%22advil%5C%5C1%5C%22%22" in raw_url

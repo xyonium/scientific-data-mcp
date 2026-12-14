@@ -122,3 +122,16 @@ async def test_missing_total_is_drift(provider):
     )
     with pytest.raises(UpstreamDrift):
         await provider.search("x")
+
+
+async def test_dailymed_validation_error_sources_and_skip_hint(tools):
+    empty_err = await tools["drug"]("", source="dailymed")
+    assert empty_err["source"] == "dailymed"
+
+    aspect_err = await tools["drug"]("x", aspect="adverse_event", source="dailymed")
+    assert aspect_err["source"] == "dailymed"
+
+    skip_err = await tools["drug"]("advil", source="dailymed", skip=2000)
+    assert skip_err["source"] == "dailymed"
+    assert "DailyMed" in skip_err["hint"]
+    assert "skip" in skip_err["hint"]

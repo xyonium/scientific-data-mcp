@@ -24,6 +24,8 @@ from scientific_data_mcp.tools import register_all
 
 CASES: list[tuple[str, dict, dict]] = [
     ("compound", {"identifier": "aspirin"}, {"min_total": 1}),
+    ("compound", {"identifier": "aspirin", "source": "chebi"}, {"min_total": 1}),
+    ("compound", {"identifier": "aspirin", "source": "kegg"}, {"min_total": 1}),
     (
         "compound_similar",
         {"smiles": "CC(=O)Oc1ccccc1C(=O)O", "threshold": 95, "max_records": 3},
@@ -41,6 +43,7 @@ CASES: list[tuple[str, dict, dict]] = [
     ("who_data", {"indicator": "WHOSIS_000001", "country": "CHN", "year": 2022, "limit": 2}, {}),
     ("protein_interactions", {"genes": "TP53", "source": "string", "limit": 2}, {}),
     ("drug", {"query": "advil", "aspect": "label"}, {"min_total": 1}),
+    ("drug", {"query": "advil", "aspect": "label", "source": "dailymed"}, {"min_total": 1}),
     ("clinical_trials", {"query": "pembrolizumab", "limit": 1}, {}),
     ("protein_record", {"kind": "alphafold", "identifier": "P04637"}, {}),
     ("opentargets", {"query": "TP53", "entity": "target", "limit": 2}, {}),
@@ -84,8 +87,13 @@ if os.environ.get("BRENDA_EMAIL", "").strip() and os.environ.get("BRENDA_PASSWOR
 
 def _expect_failure(result: dict, expect: dict) -> str | None:
     if "min_total" in expect:
-        actual = result["total"] if "total" in result else result.get("count", 0)
-        if actual < expect["min_total"]:
+        total = result.get("total")
+        actual = (
+            total
+            if isinstance(total, int) and not isinstance(total, bool)
+            else result.get("count", 0)
+        )
+        if not isinstance(actual, int) or isinstance(actual, bool) or actual < expect["min_total"]:
             return f"expected total/count >= {expect['min_total']}, got {actual}"
     return None
 
@@ -115,7 +123,10 @@ async def main() -> int:
             except Exception as exc:  # noqa: BLE001 - smoke harness must keep going
                 result = {"error": f"{type(exc).__name__}: {exc}"}
             elapsed = time.monotonic() - started
-            expect_err = None if "error" in result else _expect_failure(result, expect)
+            try:
+                expect_err = None if "error" in result else _expect_failure(result, expect)
+            except Exception as exc:  # noqa: BLE001 - smoke harness must keep going
+                expect_err = f"{type(exc).__name__}: {exc}"
             status = "FAIL" if ("error" in result or expect_err is not None) else "PASS"
             if status == "FAIL":
                 failures += 1

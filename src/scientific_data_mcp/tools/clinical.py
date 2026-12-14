@@ -92,13 +92,20 @@ def register(mcp: FastMCP, service: Service) -> ToolMap:
                 hint=f"use one of: {', '.join(DRUG_SOURCES)}",
                 source="drug",
             )
+        err_source = source if source in ("openfda", "dailymed") else "openfda"
         q = query.strip()
         if not q:
-            return tool_error("query must not be empty", source="drug")
+            return tool_error("query must not be empty", source=err_source)
         if not 1 <= limit <= 10:
-            return tool_error(f"limit must be 1-10, got {limit}", source="drug")
+            return tool_error(f"limit must be 1-10, got {limit}", source=err_source)
+        if source == "dailymed" and skip > 0:
+            return tool_error(
+                "source='dailymed' does not support skip pagination",
+                hint="DailyMed does not support skip > 0; omit skip or use openFDA.",
+                source="dailymed",
+            )
         if not 0 <= skip <= 1000:
-            return tool_error(f"skip must be 0-1000, got {skip}", source="drug")
+            return tool_error(f"skip must be 0-1000, got {skip}", source=err_source)
 
         if source == "dailymed":
             if aspect != "label":
@@ -111,12 +118,6 @@ def register(mcp: FastMCP, service: Service) -> ToolMap:
                 return tool_error(
                     "source='dailymed' does not support fielded queries with ':'",
                     hint="DailyMed only accepts a plain drug name without ':'.",
-                    source="dailymed",
-                )
-            if skip > 0:
-                return tool_error(
-                    "source='dailymed' does not support skip pagination",
-                    hint="DailyMed does not support skip > 0; omit skip or use openFDA.",
                     source="dailymed",
                 )
             try:
@@ -133,13 +134,15 @@ def register(mcp: FastMCP, service: Service) -> ToolMap:
 
         endpoint = DRUG_ASPECTS[aspect]
         is_plain_label = aspect == "label" and ":" not in q
-        fda_query = (
-            f'openfda.brand_name:"{q}"+OR+'
-            f'openfda.generic_name:"{q}"+OR+'
-            f'openfda.substance_name:"{q}"'
-            if is_plain_label
-            else q
-        )
+        if is_plain_label:
+            escaped_q = q.replace("\\", "\\\\").replace('"', '\\"')
+            fda_query = (
+                f'openfda.brand_name:"{escaped_q}"+OR+'
+                f'openfda.generic_name:"{escaped_q}"+OR+'
+                f'openfda.substance_name:"{escaped_q}"'
+            )
+        else:
+            fda_query = q
         try:
             page = await openfda.search(endpoint, fda_query, limit, skip)
         except ProviderError as exc:
